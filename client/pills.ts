@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { shared } from "./shared-state";
 import type { PluginButtonContentProps, PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
 
 /** The pill's accessibility label; the shortcut finds it in the page by it. */
@@ -29,11 +30,12 @@ function keepInSync(
     }
     for (const [id, workspaceId] of live) if (!registered.has(id)) registered.set(id, add(id, workspaceId));
   };
+  const report = (error: unknown) => shared.log?.(`pills sync failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
   const schedule = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => void sync().catch(() => {}), 300);
+    timer = setTimeout(() => void sync().catch(report), 300);
   };
-  void sync().catch(() => {});
+  void sync().catch(report);
   const unsubscribe = subscribe(schedule);
   return () => {
     stopped = true;
