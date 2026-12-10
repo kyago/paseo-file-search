@@ -5,6 +5,8 @@ import type { PluginButtonContentProps, PluginButtonRegistration, PluginClientCo
 /** The pill's accessibility label; the shortcut finds it in the page by it. */
 export const PILL_TITLE = "참조 검색 열기";
 
+const report = (error: unknown) => shared.log?.(`pills sync failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+
 /**
  * Keeps one registration per live id: `list` names what should exist now, `add` registers one.
  * Re-listing is debounced behind the host's update stream, since the SDK registers buttons per
@@ -30,7 +32,6 @@ function keepInSync(
     }
     for (const [id, workspaceId] of live) if (!registered.has(id)) registered.set(id, add(id, workspaceId));
   };
-  const report = (error: unknown) => shared.log?.(`pills sync failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
   const schedule = () => {
     clearTimeout(timer);
     timer = setTimeout(() => void sync().catch(report), 300);
@@ -55,7 +56,16 @@ export function installPills(client: PluginClientContext, Content: ComponentType
       for (const { agent } of entries) if (agent.workspaceId && !agent.internal && !agent.archivedAt) live.set(agent.id, agent.workspaceId);
       return live;
     },
-    (onChange) => client.paseo.agents.subscribe(onChange),
+    (onChange) => {
+      // agents.subscribe() alone never fires: the SDK feeds agent updates only into a subscription this
+      // plugin owns. The owned one also sends a fresh snapshot after a reconnect.
+      const lifetime = new AbortController();
+      void client.paseo.agents
+        .list({ subscribe: {}, signal: lifetime.signal, page: { limit: 100 }, filter: { includeArchived: false } })
+        .then(({ subscription }) => subscription.subscribe({ snapshot: onChange, update: onChange }))
+        .catch((error) => lifetime.signal.aborted || report(error));
+      return () => lifetime.abort();
+    },
     (agentId, workspaceId) =>
       client.addComposerPill({
         id: "search",
